@@ -1,0 +1,6 @@
+{
+  "晴空蓝": {},
+  "薄荷绿": {"blue":"A7EAD4","blue2":"D0F8E4","shade":"6ACCB7","shadow":"468F97","hood":"426072","stitch":"428887","sky":"DBF4E5","sky2":"EEF9E5","aqua":"209783","pool":"61E4BB"},
+  "樱花粉": {"blue":"FFC8D6","blue2":"FFE4E6","shade":"EE94AB","shadow":"C36A93","hood":"79546A","stitch":"A96080","sky":"FFE6D6","sky2":"FFEFDE","aqua":"B46090","pool":"F0A5B9"},
+  "香芋紫": {"blue":"C6BAFF","blue2":"E4DBFF","shade":"9B8ADF","shadow":"6C64B1","hood":"534C81","stitch":"6D69A8","sky":"EBE3FF","sky2":"F0EFFF","aqua":"8066C7","pool":"BAA2FF"}
+}
