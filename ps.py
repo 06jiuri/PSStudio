@@ -25,6 +25,15 @@ def doctor():
 
 def main():
     command=sys.argv[1] if len(sys.argv)>1 else "help"
+    if command=="trace":
+        sys.argv.pop(1)
+        return runpy.run_path(str(BASE/"assist.py"),run_name="__main__")
+    if command=="mcp":
+        from connector import serve
+        return serve()
+    if command in ("host","analyze","parts"):
+        import pro
+        return pro.main(command)
     if command=="doctor":return doctor()
     if command in ("gui","draw"):
         sys.argv.pop(1)
@@ -32,8 +41,8 @@ def main():
     else:
         import workshop
         if command=="help":
-            print("PS Studio 2.0 · Windows x64\n"
-                  "ps.cmd gui | doctor | layers FILE.psd | help\n"
+            print("PS Studio 3.0 · Windows x64\n"
+                  "ps.cmd trace IMAGE --vtracer --lineart --linefiller --out NEW_PLAN.json\nps.cmd mcp | host | analyze FILE.psd | parts FILE.psd --out NEW_DIR\nps.cmd gui | doctor | layers FILE.psd | help\n"
                   "ps.cmd check PLAN.json [--input FILE ...] [--each]\n"
                   "ps.cmd run PLAN.json --out NEW_DIR [--input FILE ...] [--title NAME] [--jpg] [--each] [--jsx TRUSTED.jsx]\n"
                   "ps.cmd draw check PLAN.json | draw render PLAN.json --out NEW_DIR [--close] [--no-video]\n")

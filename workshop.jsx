@@ -195,6 +195,9 @@
     }
     function apply(a){
         switch(a[0]){
+            case "tone":tone(a);break;
+            case "smart":case "replace":smart(a);break;
+            case "style":style(a);break;
             case "rect":rect(a);break;
             case "text":textLayer(a);break;
             case "place":case "cutout":place(a);break;
@@ -229,6 +232,7 @@
         else doc=remember(app.documents.add(px(p.canvas[0]),px(p.canvas[1]),72,"PS-Workshop",
             NewDocumentMode.RGB,DocumentFill.TRANSPARENT,1,BitsPerChannelType.EIGHT,"sRGB IEC61966-2.1"));
         guard(doc);
+        if(j.parts){inventory("layers.tsv");exportParts();return "OK\t"+app.version;}
         if(j.inspect){inventory("layers.tsv");return "OK\t"+app.version;}
         if(p.source)doc.selection.deselect();
         for(step=0;step<p.steps.length;step++){

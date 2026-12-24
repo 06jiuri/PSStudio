@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote
 from datetime import datetime
 from PIL import Image, ImageChops
-from geometry import compile_plan
+from geometry import BRUSH_MODES, compile_plan
 
 BASE=Path(__file__).resolve().parent
 def read(path):
@@ -25,10 +25,14 @@ def bridge(root,action,*,trusted_jsx=None,**params):
     if trusted_jsx is not None:
         if action!="workshop":raise ValueError("原生扩展仅用于工作室任务")
         content+="var PSStudioExtension=function(doc,api){\n"+trusted_jsx+"\n};\n"
-    script.write_text(content+(BASE/engine).read_text(encoding="utf-8"),encoding="utf-16")
+    if action=="workshop":content+=(BASE/"effects.jsx").read_text("utf-8")+"\n"
+    body=(BASE/engine).read_text(encoding="utf-8")
+    if action=="workshop":
+        body=body.replace("    function apply(a){",(BASE/"ops3.jsx").read_text("utf8")+"\n    function apply(a){")
+    script.write_text(content+body,encoding="utf-16")
     try:
         result=subprocess.run(["cscript.exe","//Nologo",str(BASE/"bridge.js"),str(script)],
-                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240,
+                              stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=240,
                               creationflags=subprocess.CREATE_NO_WINDOW)
         answer=unquote(result.stdout.decode("mbcs","replace").strip())
         if result.returncode or not answer.startswith("OK"): raise RuntimeError(answer or "Photoshop 没有返回结果")
@@ -194,8 +198,10 @@ if __name__=="__main__":
     parser.add_argument("--every",type=int,default=5)
     parser.add_argument("--close",action="store_true")
     parser.add_argument("--no-video",action="store_true")
+    parser.add_argument("--brush-mode",choices=BRUSH_MODES,help="覆盖方案的默认画笔，单笔设置仍优先")
     args=parser.parse_args()
     p=read(args.plan)
+    if args.brush_mode:p["brushMode"]=args.brush_mode
     if args.action=="check":print([(a,len(b)) for a,b in compile_plan(p,read(BASE/"brushes.json"))])
     else:render(p,args.out or BASE/"orders"/datetime.now().strftime("%Y%m%d_%H%M%S_%f"),
                 every=args.every,close=args.close,video=not args.no_video,progress=lambda x:print(x,flush=True))

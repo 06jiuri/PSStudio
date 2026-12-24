@@ -13,8 +13,23 @@ def check():
         assert len(stages)>8
         assert all(len(part)<900 for _,ops in stages for op in ops if len(op)>2 for part in op[2])
         assert stages[-1][1][-1]==["sketch","hide"]
+    original=compile_plan(p,brushes)
+    assert original==compile_plan(dict(p,brushMode="classic"),brushes)
+    for mode in ("native","current"):
+        test=dict(p,brushMode=mode,size=[750,750],stages=[dict(title="笔触",ops=[
+            ["eye","L","ink",[1,12,1],"M40 40 Q150 100 240 60"],
+            ["eye","L","ink",5,"M10 10 L50 50",{"brush":"classic"}],
+            ["eye","F","ink","M10 10 L400 10 L400 400 L10 400 Z"],
+            ["eye","L","ink",5,"M10 10 L50 50 L50 10 Z"]])])
+        line,legacy,flat,loop=compile_plan(test,brushes)[0][1]
+        assert line[4]["mode"]==mode and line[4]["diameter"]==6 and line[4]["pressure"]
+        assert len(legacy)==4 and flat[4]["fill"] and ("marks" in flat[4])==(mode=="native")
+        assert loop[4]["closed"] and not loop[4]["fill"] and not loop[4]["pressure"]
+        compile_plan(dict(p,brushMode=mode),brushes)
     for row in (["bad","H"],["eye","L", "ink",0,"M1 0 L10 10"],["eye","F","BAD","M1 1 L20 30 Z"],
-                ["eye","F","ink","M1 1 L20 30 run()"]):
+                ["eye","F","ink","M1 1 L20 30 run()"],
+                ["eye","L","ink",3,"M10 10 L20 30",{"brush":"unknown"}],
+                ["eye","L","ink",3,"M10 10 L20 30",{"brush":"native","pressure":1}]):
         try:compile_plan(dict(p,stages=[dict(title="试验",ops=[row])]),brushes)
         except ValueError:pass
         else:raise AssertionError(row)
@@ -40,6 +55,11 @@ def photoshop():
         assert not r["review"] and r["psd_matches_png"] and r["operations"]==3
         assert read(job/"feedback0.json")["alerts"]==["上方金点"]
         assert read(job/"feedback1.json")["alerts"]==[]
+        sample=dict(test,brushMode="native",repairs={},samples=[["蓝线",180,230,"24577F",30]])
+        native=root/"native"
+        result=render(sample,native,close=True,video=False)
+        assert result["psd_matches_png"] and not result["review"]
+        assert "strokePath\tnative" in (native/"events.tsv").read_text("utf-8-sig")
         try:render(test,job)
         except FileExistsError:pass
         else:raise AssertionError("已有目录写入保护异常")

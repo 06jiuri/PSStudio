@@ -142,7 +142,10 @@ def execute(title,files,plans,out,*,mode="custom",jpg=False,progress=print,stop=
                 save(folder/"workflow.json",plan)
                 check()
                 progress(f"{i}/{len(plans)}  {name}  ·  Photoshop 执行 {len(plan['steps'])} 步")
-                version,w,h=bridge(folder,"workshop",plan=plan,assets=paths,stop=signal.as_posix(),
+                from pro import prepare
+                active,local_paths=prepare(plan,paths,folder)
+                check()
+                version,w,h=bridge(folder,"workshop",plan=active,assets=local_paths,stop=signal.as_posix(),
                                    title=name,jpg=jpg,extension=extension is not None,trusted_jsx=extension)
                 if extension is not None:size=[int(w),int(h)]
                 check()
@@ -175,7 +178,7 @@ def expand(plan,sizes,each):
         item=dict(plan,steps=[list(row) for row in plan["steps"]])
         if "source" in item:item["source"]=i
         for row in item["steps"]:
-            if row[0] in ("place","cutout"):row[2]=i
+            if row[0] in ("place","cutout","matte","replace"):row[2]=i
         plans.append(item)
     return plans
 

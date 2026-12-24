@@ -1,1 +1,13 @@
-Pillow==12.2.0
+mcp==1.30.0
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-python==5.1.0.95
+photoshop-mcp-server==0.1.14
+photoshop-python-api==0.24.2
+pillow==13.0.0
+psd-tools==1.28.0
+rembg[cpu]==2.0.97
+scipy==1.18.1
+svgpathtools==1.8.0
+vtracer==1.0.0
+lineart-trace @ https://codeload.github.com/UCB-BioE-Anderson-Lab/lineart-trace/zip/cd2530f13d50ce8acff511c14c6b249f7eb7f588

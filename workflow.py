@@ -15,6 +15,10 @@ steps 为下列数组，按顺序执行，新层放在最上方。坐标为左�
 ["filter","目标层","新层名","smooth",强度] 在像素层副本处理，强度 1~100，可选 smooth 保边柔肤、sharpen 锐化、bright 提亮、contrast 增强对比、mono 黑白
 ["resize",宽,高] 精确尺寸；["fit",长边] 等比缩小；["crop",x,y,宽,高] 裁画布。
 目标层可用唯一层名或从上往下的序号路径如 [1]、[2,1]，从 1 开始。新建文档至少放置一层。
+["smart","目标层"] 将普通图层转为嵌入智能对象，["replace","智能对象名",素材编号] 替换嵌入内容。
+["tone","目标像素层","副本名","levels",黑点,白点,伽马百分比] 或 curves,[[0,0],[128,156],[255,255]] 或 balance,[阴影三值],[中间调三值],[高光三值] 或 hue,色相,饱和度,明度 或 blur,半径。
+["style","目标层","stroke","RRGGBB",宽度,不透明度] 或 shadow、glow、gradient，覆盖该层已有图层效果；渐变用第二颜色代替宽度。
+["matte","层名",素材编号,x,y,宽,高,"contain"] 用本地 AI 去背景，仅 JPG、PNG。
 不允许其他操作、路径、文件名、代码、注释或 Markdown。"""
 
 def number(x,lo,hi):
@@ -61,7 +65,7 @@ def validate(plan,sizes):
         error=ValueError(f"第 {i} 步无效，请检查动作、素材号、参数及画布范围")
         if not isinstance(row,list) or len(row)<2:raise error
         op,a,*v=row
-        if op in ("rect","text","place","cutout"):
+        if op in ("rect","text","place","cutout","matte"):
             if not string(a):raise error
             has_layer=True
             if op=="rect":
@@ -83,6 +87,28 @@ def validate(plan,sizes):
                 or (v[0]=="blend" and v[1] in ("normal","multiply","screen","overlay","softlight","difference"))
                 or (v[0]=="visible" and type(v[1]) is bool) or (v[0]=="opacity" and number(v[1],0,100)))
                 or (len(v)==3 and v[0]=="move" and all(number(x,-24000,24000) for x in v[1:])))
+        elif op=="smart":
+            ok=target(a) and not v
+        elif op=="replace":
+            ok=target(a) and len(v)==1 and asset(v[0])
+        elif op=="style":
+            ok=(target(a) and len(v)==4 and color(v[1]) and number(v[3],1,100) and
+                ((v[0] in ("stroke","shadow","glow") and number(v[2],1,200)) or (v[0]=="gradient" and color(v[2]))))
+        elif op=="tone":
+            if len(v)<3 or not target(a) or not string(v[0]):raise error
+            kind,args=v[1],v[2:]
+            if kind=="levels":
+                ok=len(args)==3 and all(number(x,0,255) for x in args[:2]) and args[0]<args[1] and number(args[2],10,999)
+            elif kind=="curves":
+                pts=args[0]
+                ok=(len(args)==1 and isinstance(pts,list) and 2<=len(pts)<=16 and
+                    all(isinstance(p,list) and len(p)==2 and all(number(x,0,255) for x in p) for p in pts)
+                    and all(p[0]<q[0] for p,q in zip(pts,pts[1:])))
+            elif kind=="balance":
+                ok=len(args)==3 and all(isinstance(q,list) and len(q)==3 and all(number(x,-100,100) for x in q) for q in args)
+            elif kind=="hue":ok=len(args)==3 and number(args[0],-180,180) and all(number(x,-100,100) for x in args[1:])
+            elif kind=="blur":ok=len(args)==1 and number(args[0],1,250)
+            else:ok=False
         elif op=="filter":
             ok=(target(a) and len(v)==3 and string(v[0]) and v[1] in ("smooth","sharpen","bright","contrast","mono")
                 and number(v[2],1,100))
@@ -103,7 +129,7 @@ def validate(plan,sizes):
 MODES={
     "product":"电商主图", "poster":"活动海报", "card":"图文名片",
     "photo":"人像与照片", "cutout":"抠图换底", "psd":"PSD 改稿",
-    "batch":"批量导出", "custom":"组合方案", "ai":"AI 自由委托"
+    "matte":"AI 抠图","mockup":"智能对象套图","grade":"照片调色","effects":"图层样式","split":"分层导出","batch":"批量导出", "custom":"组合方案", "ai":"AI 自由委托"
 }
 FILTERS={"smooth":"保边柔肤","bright":"提亮","contrast":"对比度","sharpen":"锐化","mono":"黑白"}
 EDITS={"text":"替换文字","name":"重命名","visible":"显隐","opacity":"不透明度","move":"移动",
@@ -160,6 +186,20 @@ def preset(mode,sizes,**p):
         if not p["heading"]:raise ValueError("请填写主标题")
         return [layout(mode,p["size"],p["heading"],p["subtitle"],p["tag"],p["theme"],bool(count))]
     if not count:raise ValueError("请先选择素材")
+    if mode=="matte":
+        return [{"canvas":size,"steps":[["matte","主体",i+1,0,0,*size,"contain"]]} for i,size in enumerate(sizes)]
+    if mode=="mockup":
+        if count<2 or not p["target"]:raise ValueError("先选模板，再选替换图，填写智能对象层名")
+        return [{"source":1,"steps":[["replace",p["target"],i]]} for i in range(2,count+1)]
+    if mode=="effects":
+        if count!=1:raise ValueError("请选择一份 PSD")
+        key=STYLES[p["style"]]
+        second=p["second"].lstrip("#") if key=="gradient" else int(p["second"])
+        return [{"source":1,"steps":[["style",p["target"],key,p["color"].lstrip("#"),second,int(p["amount"])]]}]
+    if mode=="grade":
+        if count!=1:raise ValueError("请选择一张照片")
+        effect=LOOKS[p["look"]]
+        return [{"source":1,"steps":[["tone",[1],p["look"],*effect]]}]
     if mode=="batch":
         return [{"source":i+1,"steps":[["fit",p["edge"]]]} for i in range(count)]
     if mode=="cutout":
@@ -187,3 +227,8 @@ def preset(mode,sizes,**p):
         ops=[["edit",layer,action,*values]]
     else:raise ValueError("未知模式")
     return [{"source":1,"steps":ops}]
+
+LOOKS={"暖调":["balance",[0,0,0],[12,1,-12],[4,0,-6]],"明亮曲线":["curves",[[0,0],[120,153],[255,255]]],
+       "清透色阶":["levels",10,246,105],"低饱和":["hue",0,-35,0],"柔焦":["blur",4]}
+
+STYLES={"描边":"stroke","投影":"shadow","外发光":"glow","渐变叠加":"gradient"}

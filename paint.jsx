@@ -19,16 +19,90 @@
         if (f.exists) throw Error("Refusing overwrite "+path);
         return f;
     }
-    function paint(op) {
-        var layer=doc.artLayers.getByName(j.names[op[0]]);
-        if (doc.activeLayer.id!==layer.id) doc.activeLayer=layer;
-        if (op[1]==="hide") {layer.visible=false;return;}
-        var c=new SolidColor(); c.rgb.hexValue=op[1];
-        var parts=[], nodes=op[2];
+    var S=stringIDToTypeID, C=charIDToTypeID, previousTool, previousBrush, previousColor;
+    function brushOptions() {
+        var r=new ActionReference();
+        r.putProperty(S("property"),S("tool"));
+        r.putEnumerated(S("application"),S("ordinal"),S("targetEnum"));
+        return executeActionGet(r).getObjectValue(S("currentToolOptions"));
+    }
+    function applyBrush(o) {
+        var r=new ActionReference(), d=new ActionDescriptor();
+        r.putClass(S("paintbrushTool"));
+        d.putReference(S("null"),r);
+        d.putObject(S("to"),S("currentToolOptions"),o);
+        executeAction(S("set"),d,DialogModes.NO);
+    }
+    function percent(o,key,v) {
+        o.putUnitDouble(S(key),S("percentUnit"),v);
+    }
+    function dynamics(o,key,control,jitter,minimum) {
+        var d=new ActionDescriptor();
+        d.putInteger(C("bVTy"),control);
+        d.putInteger(C("fStp"),25);
+        percent(d,"jitter",jitter);
+        percent(d,"minimum",minimum);
+        o.putObject(key,C("brVr"),d);
+    }
+    function nativeStroke(path,c,pen) {
+        if (!previousTool) {
+            previousTool=app.currentTool;
+            previousColor=app.foregroundColor;
+            app.currentTool="paintbrushTool";
+            previousBrush=brushOptions();
+        }
+        var o=new ActionDescriptor(), b=new ActionDescriptor(), type=S("computedBrush");
+        o.fromStream(previousBrush.toStream());
+        if (pen.mode==="current") {
+            b=o.getObjectValue(S("brush"));
+            type=o.getObjectType(S("brush"));
+        } else {
+            var broad=pen.diameter>=16;
+            percent(b,"hardness",pen.dry?88:(broad?70:82));
+            percent(b,"roundness",pen.dry?43:(broad?73:84));
+            b.putUnitDouble(S("angle"),S("angleUnit"),-32);
+            percent(b,"spacing",broad?12:9);
+            b.putBoolean(S("interfaceIconFrameDimmed"),true);
+            var off=["useScatter","useTexture","useColorDynamics","wetEdges","useBrushPose",
+                     "repeat","usePressureOverridesSize","usePressureOverridesOpacity","brushProjection"];
+            for(var i=0;i<off.length;i++)o.putBoolean(S(off[i]),false);
+            var dual=new ActionDescriptor();
+            dual.putBoolean(S("useDualBrush"),false);
+            o.putObject(S("dualBrush"),S("dualBrush"),dual);
+            o.putBoolean(S("useTipDynamics"),true);
+            o.putBoolean(S("usePaintDynamics"),true);
+            o.putBoolean(S("noise"),true);
+            percent(o,"minimumDiameter",pen.pressure?16:100);
+            dynamics(o,C("szVr"),pen.pressure?2:0,broad?17:11,pen.pressure?16:100);
+            dynamics(o,S("angleDynamics"),0,6,0);
+            dynamics(o,S("roundnessDynamics"),0,9,0);
+            dynamics(o,C("opVr"),0,12,0);
+            dynamics(o,C("prVr"),0,8,0);
+            percent(o,"flow",pen.dry?32:(broad?68:85));
+        }
+        b.putUnitDouble(S("diameter"),S("pixelsUnit"),pen.diameter);
+        o.putObject(S("brush"),type,b);
+        o.putEnumerated(S("mode"),S("blendMode"),S("normal"));
+        percent(o,"opacity",pen.opacity);
+        applyBrush(o);
+        app.foregroundColor=c;
+        path.strokePath(ToolType.BRUSH,pen.pressure);
+    }
+    function restoreBrush() {
+        if (!previousTool) return;
+        try {
+            if (previousBrush) applyBrush(previousBrush);
+        } finally {
+            try {app.foregroundColor=previousColor;}
+            finally {app.currentTool=previousTool;}
+        }
+    }
+    function makePath(nodes,closed,name) {
+        var parts=[];
         for (var k=0;k<nodes.length;k++) {
             var pp=[], sp=new SubPathInfo();
             sp.operation=ShapeOperation.SHAPEADD;
-            sp.closed=true;
+            sp.closed=closed;
             for (var i=0;i<nodes[k].length;i++) {
                 var a=nodes[k][i], pt=new PathPointInfo();
                 pt.kind=PointKind.CORNERPOINT;
@@ -41,8 +115,35 @@
             sp.entireSubPath=pp;
             parts.push(sp);
         }
-        var path=doc.pathItems.add("_drawing_"+opNo,parts);
-        try {path.fillPath(c,ColorBlendMode.NORMAL,op[3],false,0,true);}
+        return doc.pathItems.add(name+opNo,parts);
+    }
+    function paint(op) {
+        var layer=doc.artLayers.getByName(j.names[op[0]]);
+        if (doc.activeLayer.id!==layer.id) doc.activeLayer=layer;
+        if (op[1]==="hide") {layer.visible=false;return;}
+        var c=new SolidColor(); c.rgb.hexValue=op[1];
+        var pen=op[4], path=makePath(op[2],pen?pen.closed:true,"_drawing_");
+        try {
+            if(!pen || pen.fill)path.fillPath(c,ColorBlendMode.NORMAL,op[3],false,0,true);
+            if(pen && pen.edges) {
+                var edge=makePath(pen.edges,false,"_edge_");
+                try {nativeStroke(edge,c,{diameter:pen.diameter*2.3,pressure:true,opacity:72});}
+                finally {edge.remove();}
+            } else if(pen)nativeStroke(path,c,pen);
+            if(pen && pen.marks) {
+                var tint=new SolidColor();
+                var value=c.hsb.brightness, chroma=c.hsb.saturation;
+                tint.hsb.hue=(c.hsb.hue+(value>72?348:10))%360;
+                tint.hsb.saturation=Math.min(100,chroma*(value>72?1.12:.78));
+                tint.hsb.brightness=value>72?value-18:value+26;
+                path.makeSelection(0,true,SelectionType.REPLACE);
+                try {
+                    var marks=makePath(pen.marks,false,"_texture_");
+                    try {nativeStroke(marks,tint,{diameter:pen.markSize,pressure:true,dry:true,opacity:22});}
+                    finally {marks.remove();}
+                } finally {doc.selection.deselect();}
+            }
+        }
         finally {path.remove();}
     }
     function snapshot(n) {
@@ -112,7 +213,9 @@
                 check();
                 opNo=j.offset+k;
                 paint(j.ops[k]);
-                log("draw\t"+opNo+"\t"+j.ops[k][0]+"\t"+j.ops[k][1]);
+                var pen=j.ops[k][4];
+                log("draw\t"+opNo+"\t"+j.ops[k][0]+"\t"+j.ops[k][1]+
+                    (pen?"\tstrokePath\t"+pen.mode+"\t"+pen.diameter+"\t"+pen.pressure+(pen.marks?"\ttexture":""):""));
                 if ((k+1)%j.every===0 || k===j.ops.length-1) snapshot(++frame);
             }
             if(j.save) psd("checkpoints/"+j.save,true);
@@ -131,5 +234,8 @@
         }
         throw Error("unsupported job");
     } catch(e) {return "ERROR "+e+" at "+e.line+" op "+opNo;}
-    finally {app.preferences.rulerUnits=oldUnit;app.displayDialogs=oldDialogs;}
+    finally {
+        try {restoreBrush();}
+        finally {app.preferences.rulerUnits=oldUnit;app.displayDialogs=oldDialogs;}
+    }
 })(JOB);

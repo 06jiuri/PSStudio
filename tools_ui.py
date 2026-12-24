@@ -8,7 +8,13 @@ from studio import BASE, read
 from workflow import MODES, EDITS, FILTERS, THEMES, preset, title_ok, validate
 import workshop
 
+from workflow import LOOKS,STYLES
 HINTS={
+    "effects":"输入唯一图层名和六位色值。渐变使用第二色，其他效果填像素宽度 1~200。该层原有样式会在副本中被替换。",
+    "split":"逐个导出非组图层。透明 PNG 保持画布尺寸，包含隐藏层。调整层或剪贴层单独导出时可能为空。",
+    "matte":"本地 U²-Net 轻量模型。可多选 JPG 或 PNG，透明 PNG 和独立蒙版另存，检查细发与空隙。",
+    "mockup":"第一份素材放 PSD 模板，其余为等比例替换图。输入唯一智能对象图层名，保留透视变换。",
+    "grade":"选择一张照片或顶层为普通像素的 PSD，在新副本层调色。",
     "product":"主图等比居中，保留商品全貌。标题、卖点和价格分别存为文字层。",
     "poster":"主图居中裁满上半部分。请检查人物边缘、活动日期和小字。",
     "card":"可选一张照片或标识。版式按屏幕像素设计，印刷前请核对出血和色彩。",
@@ -54,7 +60,7 @@ class ToolsPanel(ttk.Frame):
         self.hint=ttk.Label(self,wraplength=595,foreground="#42637D",justify="left")
         self.hint.grid(row=3,column=0,columnspan=3,sticky="w",pady=(8,5))
         self.jpg=tk.BooleanVar(value=False)
-        footer=ttk.Frame(self)
+        self.footer=footer=ttk.Frame(self)
         footer.grid(row=4,column=0,columnspan=3,sticky="ew")
         ttk.Label(footer,text="另存 PSD + PNG",foreground="#185E87").pack(side="left")
         ttk.Checkbutton(footer,text="同时导出 JPG（透明处铺白）",variable=self.jpg).pack(side="right")
@@ -78,8 +84,8 @@ class ToolsPanel(ttk.Frame):
         if self.key=="psd":self.fields["layer"].set("")
 
     def add(self):
-        multiple=self.key in ("cutout","batch","custom","ai")
-        pattern="*.psd" if self.key=="psd" else "*.psd *.png *.jpg *.jpeg"
+        multiple=self.key in ("cutout","batch","custom","ai","matte","mockup")
+        pattern="*.psd" if self.key in ("psd","split","effects") else "*.psd *.png *.jpg *.jpeg"
         paths=filedialog.askopenfilenames(title="按素材编号添加，可分次选择",filetypes=[("本机素材",pattern)])
         if not paths:return
         if not multiple and len(paths)>1:
@@ -106,6 +112,8 @@ class ToolsPanel(ttk.Frame):
     def change(self,*_):
         mode=self.key
         self.title.set(MODES[mode])
+        if mode=="split":self.footer.grid_remove()
+        else:self.footer.grid()
         self.hint.configure(text=HINTS[mode])
         for widget in self.options.winfo_children():widget.destroy()
         self.fields={}
@@ -135,6 +143,17 @@ class ToolsPanel(ttk.Frame):
         elif mode=="photo":
             field("effect","效果",FILTERS["smooth"],FILTERS.values())
             field("strength","强度 1–100","50")
+        elif mode=="mockup":
+            field("target","智能对象名","主图")
+        elif mode=="effects":
+            field("target","图层名","主图")
+            selector=field("style","效果",next(iter(STYLES)),STYLES)
+            field("color","颜色","FCBD57")
+            field("second","宽度 / 第二色","10")
+            field("amount","不透明度","85")
+            selector.bind("<<ComboboxSelected>>",lambda *_:self.fields["second"].set("306A91" if self.fields["style"].get()=="渐变叠加" else "10"))
+        elif mode=="grade":
+            field("look","调色预设",next(iter(LOOKS)),LOOKS)
         elif mode=="batch":
             field("edge","长边上限 px","1600")
         elif mode=="psd":
@@ -222,6 +241,16 @@ class ToolsPanel(ttk.Frame):
             for key,values in (("action",EDITS),("effect",FILTERS)):
                 if key in data:data[key]=next(k for k,v in values.items() if v==data[key])
             if "background" in data:data["background"]=data["background"].lstrip("#")
+            if mode=="split":
+                if len(files)!=1 or files[0].suffix.lower()!=".psd":raise ValueError("请添加一份 PSD")
+                out=BASE/"orders"/title/datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+                def split():
+                    from pro import parts
+                    self.host.q.put("正在导出独立图层")
+                    result=parts(files[0],out,self.host.targets,self.host.cancelled)
+                    self.host.q.put(f"完成 · {result['count']} 个图层")
+                    self.host.q.put(out)
+                return self.host.begin(split)
             if mode=="custom":plans=[read(self.plan)]
             elif mode=="ai":
                 brief=self.request.get("1.0","end").strip()

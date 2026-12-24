@@ -1,6 +1,9 @@
 """Compile a declarative drawing to Photoshop paths. No raster drawing backend."""
 import math
+import random
 import re
+
+BRUSH_MODES={"native":"原生画笔 · 自然笔触","current":"原生画笔 · PS 当前笔刷","classic":"经典 · 精确路径"}
 
 TOKEN = re.compile(r"[MLQCZ]|-?(?:\d+(?:\.\d*)?|\.\d+)")
 def path(text):
@@ -76,11 +79,15 @@ def simplify(points,tolerance):
             todo.extend([(a,index),(index,b)])
     return [points[i] for i in sorted(keep)]
 
-def stroke(nodes,width):
-    """Sample the centreline by arc length, then construct a variable-width ribbon."""
+def widths(width):
     profile=width if isinstance(width,list) else [width]
     if not profile or not all(type(x) in (float,int) and 0<x<=300 for x in profile):
         raise ValueError("笔宽范围 (0,300]")
+    return profile
+
+def stroke(nodes,width):
+    """Sample the centreline by arc length, then construct a variable-width ribbon."""
+    profile=widths(width)
     pts=flatten(nodes)
     dist=[0]
     for p,q in zip(pts,pts[1:]):dist.append(dist[-1]+abs(q-p))
@@ -119,10 +126,69 @@ def stroke(nodes,width):
     if not parts:raise ValueError("无有效笔触")
     return parts
 
+def freehand(nodes,closed,amount):
+    """Small correlated drift normal to the curve. Pin corners and endpoints."""
+    if not amount:return nodes
+    pts=flatten(nodes+[nodes[0]] if closed else nodes)
+    rnd=random.Random(str(nodes))
+    phases=[rnd.uniform(0,2*math.pi) for _ in range(3)]
+    dist=[0]
+    for p,q in zip(pts,pts[1:]):dist.append(dist[-1]+abs(q-p))
+    loose=[pts[0]]
+    for i,d in enumerate(dist[1:-1],1):
+        u,v=pts[i]-pts[i-1],pts[i+1]-pts[i]
+        tangent=u/abs(u)+v/abs(v)
+        if abs(tangent)<1.91:
+            loose.append(pts[i])
+            continue
+        drift=sum(a*math.sin(d/b+phase) for a,b,phase in zip((.65,.36,.2),(19,7,3.3),phases))
+        fade=min(1,d/12,(dist[-1]-d)/12)
+        loose.append(pts[i]+1j*tangent/abs(tangent)*amount*drift*fade)
+    loose.append(pts[-1])
+    simplified=simplify(loose,.12)
+    if len(simplified)>890 or len(simplified)<(4 if closed else 2):return nodes
+    if closed:simplified.pop()
+    return [[p,p,p] for p in simplified]
+
+def dry_marks(points,scale,canvas):
+    """Loose strokes across a large flat, clipped to its actual contour by PS."""
+    xs,ys=zip(*[(p.real,p.imag) for p in points])
+    w,h=max(xs)-min(xs),max(ys)-min(ys)
+    if min(w,h)*scale<max(36,canvas*.058):return None
+    rnd=random.Random(str(points))
+    center=complex(min(xs)+w/2,min(ys)+h/2)
+    angle=rnd.uniform(-.76,-.17)+(math.pi/2 if h>w*1.3 else 0)
+    axis=complex(math.cos(angle),math.sin(angle))
+    length=max(w,h)*.64
+    span=min(w,h)
+    marks=[]
+    for _ in range(15):
+        y=span*rnd.uniform(-.6,.6)
+        x=rnd.uniform(-1,.38)
+        a=center+axis*complex(length*x,y)
+        b=center+axis*complex(length*(x+rnd.uniform(.25,1.55)),y+span*rnd.uniform(-.24,.24))
+        mid=(a+b)/2+axis*1j*span*rnd.uniform(-.12,.12)
+        marks.append([[a,a,mid],[b,mid,b]])
+    return min(420,round(span*scale*.23,2)),marks
+
+def edge_marks(nodes,edge):
+    pts=[n[0] for n in nodes]+[nodes[0][0]]
+    rnd=random.Random(str(pts))
+    parts=[]
+    for _ in range(9):
+        start=rnd.randrange(len(pts)-1)
+        count=max(3,int(len(pts)*rnd.uniform(.026,.13)))
+        offset=complex(rnd.uniform(-1,1),rnd.uniform(-1,1))*edge
+        part=[pts[(start+i)%(len(pts)-1)]+offset*(1-i/count) for i in range(count)]
+        parts.append([[p,p,p] for p in simplify(part,.34)])
+    return parts
+
 def compile_plan(plan,brushes):
     w,h=plan["size"];vw,vh=plan.get("view",plan["size"])
     if any(type(i)!=int or not 128<=i<=6000 for i in (w,h,vw,vh)):raise ValueError("画布边长应为 128 至 6000")
     scale=min(w/vw,h/vh)
+    default_mode=plan.get("brushMode","classic")
+    if default_mode not in BRUSH_MODES:raise ValueError("未知画笔模式")
     delta=complex((w-vw*scale)/2,(h-vh*scale)/2)
     names=plan["layers"]
     if not 2<=len(names)<=48 or len(set(names.values()))!=len(names):raise ValueError("图层名重复或数量异常")
@@ -141,9 +207,19 @@ def compile_plan(plan,brushes):
         key,*args=args
         color=plan["palette"].get(key,key).lstrip("#").upper()
         if not re.fullmatch("[0-9A-F]{6}",color): raise ValueError("未知色号 "+key)
-        opacity=100
-        if args and isinstance(args[-1],dict):opacity=float(args.pop().get("opacity",100))
+        settings=args.pop() if args and isinstance(args[-1],dict) else {}
+        opacity=float(settings.get("opacity",100))
         if not 0<opacity<=100:raise ValueError("透明度超限")
+        mode=settings.get("brush",default_mode)
+        if mode not in BRUSH_MODES:raise ValueError("未知画笔模式")
+        native=mode!="classic"
+        texture=settings.get("texture",True)
+        if type(texture)!=bool:raise ValueError("texture 须为布尔值")
+        def brush(points,diameter,closed,pressure,alpha):
+            px=round(max(1,diameter*scale),2)
+            if px>5000:raise ValueError("画笔超过 5000 像素")
+            return [layer,color,[[ps_point(n) for n in points]],opacity,
+                    dict(mode=mode,diameter=px,closed=closed,fill=kind!="L",pressure=pressure,opacity=alpha)]
         if kind=="B":return [layer,color,[[[0,0],[w,0],[w,h],[0,h]]],opacity]
         if kind=="O":nodes=oval(*args)
         elif kind=="F":
@@ -151,10 +227,36 @@ def compile_plan(plan,brushes):
             if nodes[0][0]==nodes[-1][0]:nodes[0][1]=nodes.pop()[1]
         elif kind=="L":
             width,line=args
-            parts=stroke(path(line),brushes[width] if isinstance(width,str) else width)
+            width=brushes[width] if isinstance(width,str) else width
+            nodes=path(line)
+            if native:
+                diameter=max(widths(width))
+                closed=nodes[0][0]==nodes[-1][0]
+                pressure=settings.get("pressure",not closed)
+                if type(pressure)!=bool:raise ValueError("pressure 须为布尔值")
+                if closed:nodes[0][1]=nodes.pop()[1]
+                if len(nodes)<2:raise ValueError("空笔触")
+                points=freehand(nodes,closed,min(1.6,diameter*.093))
+                return brush(points,diameter,closed,pressure,opacity)
+            parts=stroke(nodes,width)
             return [layer,color,[[ps_point(n) for n in nodes] for nodes in parts],opacity]
         else:raise ValueError("未知绘画操作 "+kind)
         if len(nodes)<2:raise ValueError("空轮廓")
+        if native:
+            pts=[n[0] for n in nodes]
+            span=abs(complex(max(p.real for p in pts)-min(p.real for p in pts),
+                             max(p.imag for p in pts)-min(p.imag for p in pts)))
+            if span*scale>=16:
+                edge=min(span*.042,min(vw,vh)*.005)
+                loose=freehand(nodes,True,edge*.55)
+                result=brush(loose,edge,True,False,opacity*.63)
+                if mode=="native" and opacity==100 and texture and color not in ("FFFFFF","000000"):
+                    marks=dry_marks([n[0] for n in loose],scale,min(w,h))
+                    if marks:
+                        diameter,lines=marks
+                        result[4]["edges"]=[[ps_point(n) for n in part] for part in edge_marks(loose,edge)]
+                        result[4].update(markSize=diameter,marks=[[ps_point(n) for n in line] for line in lines])
+                return result
         return [layer,color,[[ps_point(n) for n in nodes]],opacity]
     result=[]
     for stage in plan["stages"]:

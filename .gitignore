@@ -9,3 +9,12 @@ runtime/
 *.png
 *.jpg
 *.log
+
+本机配置/
+素材/
+models/
+vendor/
+*.onnx
+*.zip
+*.pyc
+*.jpeg
